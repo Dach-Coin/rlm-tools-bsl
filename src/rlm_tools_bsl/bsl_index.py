@@ -31,6 +31,7 @@ from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
 from typing import NamedTuple
 
+from rlm_tools_bsl._fastwalk import bsl_files as find_bsl_files
 from rlm_tools_bsl._git_process import run_git
 from rlm_tools_bsl._index_snapshot import load_snapshot, remove_snapshot
 from rlm_tools_bsl._index_workers import (
@@ -9127,16 +9128,16 @@ _PARALLEL_MIN_BSL_FILES = 256
 def _large_export(base_path: str) -> bool:
     """Выгрузка крупнее порога параллельного разбора (``.bsl`` больше ``_PARALLEL_MIN_BSL_FILES``): у неё пул процессов
     в начале сборки (обход BSL — его задачей), прогрев в задачах и в последовательном режиме (``_large_sequential_warm``)
-    и фоновая опись снимка. Счёт — тем же ``rglob``, что обнаружение BSL, и обрывается на первом файле сверх порога: у
-    крупной выгрузки это доли секунды, а не полный обход."""
-    found = itertools.islice(Path(base_path).rglob("*.bsl"), _PARALLEL_MIN_BSL_FILES + 1)
+    и фоновая опись снимка. Счёт — тем же обходом ``_fastwalk.bsl_files``, что обнаружение BSL, и обрывается на первом
+    файле сверх порога: у крупной выгрузки это доли секунды, а не полный обход."""
+    found = itertools.islice(find_bsl_files(base_path), _PARALLEL_MIN_BSL_FILES + 1)
     return sum(1 for _ in found) > _PARALLEL_MIN_BSL_FILES
 
 
 def _discover_bsl(base_path: str) -> list[Path]:
     """Задача пула сборки (v1.51.0): обнаружение BSL крупной выгрузки — прежний обход координатора
-    ``sorted(rglob("*.bsl"))``, тот же список и порядок; в процессе-воркере он не делит GIL с потоками координатора."""
-    return sorted(Path(base_path).rglob("*.bsl"))
+    ``_fastwalk.bsl_files`` (тот же список и порядок), в процессе-воркере он не делит GIL с потоками координатора."""
+    return find_bsl_files(base_path)
 
 
 def _parse_bsl_batch(paths: list[Path], base_path: str, build_calls: bool) -> list[FileResult]:
@@ -11778,7 +11779,7 @@ class IndexBuilder:
         bsl_files: list[Path] = []
         total_files, paths_hash = 0, ""
         if not large:
-            bsl_files = sorted(base.rglob("*.bsl"))
+            bsl_files = find_bsl_files(base)
             total_files, paths_hash = found(bsl_files)
 
         if total_files == 0 and not large:
@@ -12143,7 +12144,7 @@ class IndexBuilder:
             if not valid:
                 logger.warning("update: incomplete prior build lacks valid has_* options → full-feature rebuild")
                 opt_flags = {"has_calls": True, "has_metadata": True, "has_fts": True, "has_synonyms": True}
-            bsl_files = sorted(base.rglob("*.bsl"))
+            bsl_files = find_bsl_files(base)
             conn.close()
             self.build(
                 base_path,
@@ -12216,7 +12217,7 @@ class IndexBuilder:
         old_version = int(meta_row["value"]) if meta_row else 0
         if old_version < 19:
             # Need disk scan for the return count
-            bsl_files = sorted(base.rglob("*.bsl"))
+            bsl_files = find_bsl_files(base)
             logger.info(
                 "Upgrading index v%d → v%d: full rebuild required for code-derived tables",
                 old_version,
@@ -12378,7 +12379,7 @@ class IndexBuilder:
             operation.enter_context(_large_sequential_warm())
 
         # --- Fallback: full scan (original logic) ---
-        bsl_files = sorted(base.rglob("*.bsl"))
+        bsl_files = find_bsl_files(base)
         disk_files: dict[str, Path] = {}
         for fp in bsl_files:
             rel = fp.relative_to(base).as_posix()

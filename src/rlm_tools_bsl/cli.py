@@ -15,6 +15,8 @@ import sys
 import time
 from pathlib import Path
 
+from rlm_tools_bsl._fastwalk import bsl_files as find_bsl_files
+
 
 def _maybe_migrate_legacy_index_root() -> None:
     """Best-effort one-shot migration of legacy index directories.
@@ -378,7 +380,7 @@ def _cmd_info(args: argparse.Namespace) -> None:
 
     # Freshness check
     base = Path(base_path)
-    bsl_files = sorted(base.rglob("*.bsl"))
+    bsl_files = find_bsl_files(base)
     rel_paths = [f.relative_to(base).as_posix() for f in bsl_files]
     paths_hash = _paths_hash(rel_paths)
 
