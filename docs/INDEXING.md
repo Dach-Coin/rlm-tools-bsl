@@ -1086,7 +1086,7 @@ LIMIT 30;
 | `source_module_id`  | INTEGER    | FK → modules(id), NULL для extension-only build | `42`                                                |
 | `target_method`     | TEXT       | Перехваченный метод                             | `ОбработкаЗаполнения`                              |
 | `target_method_line`| INTEGER    | Строка метода в исходном модуле                 | `15`                                                |
-| `annotation`        | TEXT       | Тип перехвата                                   | `После` / `Перед` / `Вместо` / `ИзменениеИКонтроль`|
+| `annotation`        | TEXT       | Тип перехвата (английские `&Before`/`&After`/`&Around`/`&ChangeAndValidate` пишутся русскими видами, v1.53.1) | `После` / `Перед` / `Вместо` / `ИзменениеИКонтроль`|
 | `extension_name`    | TEXT       | Имя расширения                                  | `КП_Доработки`                                      |
 | `extension_purpose` | TEXT       | Назначение расширения                           | `Customization` / `AddOn` / `Fix`                   |
 | `extension_method`  | TEXT       | Метод расширения                                | `КП_ОбработкаЗаполнения`                           |

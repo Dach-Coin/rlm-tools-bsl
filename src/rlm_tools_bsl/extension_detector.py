@@ -49,11 +49,22 @@ class ExtensionContext:
 _NS_CF = "http://v8.1c.ru/8.3/MDClasses"
 _NS_MDO = "http://g5.1c.ru/v8/dt/metadata/mdclass"
 
-# Annotation regex for BSL extension overrides
+# Annotation regex for BSL extension overrides (both script variants)
 _ANNOTATION_RE = re.compile(
-    r"&(Перед|После|Вместо|ИзменениеИКонтроль)\s*\(\s*\"([^\"]+)\"\s*\)",
+    r"&(Перед|После|Вместо|ИзменениеИКонтроль|Before|After|Around|ChangeAndValidate)"
+    r"\s*\(\s*\"([^\"]+)\"\s*\)",
     re.IGNORECASE,
 )
+
+# Английский вариант встроенного языка: &Around соответствует &Вместо (&Instead в языке нет).
+# В выдаче аннотация русская, как у перехватов форм (FORM_CALL_TYPE_ANNOTATIONS в bsl_xml_parsers):
+# остальной код сравнивает именно русские имена.
+_ANNOTATION_EN_TO_RU: dict[str, str] = {
+    "before": "Перед",
+    "after": "После",
+    "around": "Вместо",
+    "changeandvalidate": "ИзменениеИКонтроль",
+}
 
 # Procedure/function definition following an annotation.
 # Префикс Асинх/Async обязателен: без него перехват асинхронной функции
@@ -613,7 +624,7 @@ def _build_warnings(
             warnings.append(
                 f"{n} extensions detected near main config — call detect_extensions() "
                 "for the complete list. Extension code can override methods via "
-                "&Перед/&После/&Вместо/&ИзменениеИКонтроль (Before/After/Instead/ChangeAndValidate)."
+                "&Перед/&После/&Вместо/&ИзменениеИКонтроль (Before/After/Around/ChangeAndValidate)."
             )
         else:
             ext_list = ", ".join(
@@ -623,7 +634,7 @@ def _build_warnings(
             warnings.append(
                 f"Extensions detected near main config: {ext_list}. "
                 "Extension code can override methods via annotations "
-                "&Перед/&После/&Вместо/&ИзменениеИКонтроль (Before/After/Instead/ChangeAndValidate)."
+                "&Перед/&После/&Вместо/&ИзменениеИКонтроль (Before/After/Around/ChangeAndValidate)."
             )
 
     elif current.role == ConfigRole.EXTENSION:
@@ -850,7 +861,7 @@ def _scan_bsl_for_annotations(
         if m is None:
             continue
 
-        annotation = m.group(1)
+        annotation = _ANNOTATION_EN_TO_RU.get(m.group(1).casefold(), m.group(1))
         target_method = m.group(2)
 
         # Имя объявления ищем не в фиксированном окне, а пропуская незначащее:
