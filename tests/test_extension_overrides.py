@@ -173,6 +173,77 @@ class TestBuildMainWithExtensions:
         ov2 = by_method["ПередЗаписью"]
         assert ov2["annotation"] == "Вместо"
 
+    def test_build_english_script_variant(self, tmp_path, monkeypatch):
+        """Английские аннотации (&Before/&After/&Around/&ChangeAndValidate) пишутся
+        русскими видами, как русские; закомментированная аннотация не перехват."""
+        monkeypatch.setenv("RLM_INDEX_DIR", str(tmp_path / "idx"))
+        cf = os.path.join(tmp_path, "src", "cf")
+        cfe = os.path.join(tmp_path, "src", "cfe", "ТестовоеРасширение")
+        _write(os.path.join(cf, "Configuration.xml"), _CF_MAIN_XML)
+        _write(
+            os.path.join(cf, "Catalogs", "Goods", "Ext", "ObjectModule.bsl"),
+            textwrap.dedent("""\
+                Procedure Filling(FillingData, StandardProcessing)
+                EndProcedure
+
+                Procedure BeforeWrite(Cancel)
+                EndProcedure
+
+                Procedure OnWrite(Cancel)
+                EndProcedure
+
+                Function Check() Export
+                    Return True;
+                EndFunction
+
+                Procedure Unused()
+                EndProcedure
+            """),
+        )
+        _write(os.path.join(cfe, "Configuration.xml"), _cf_extension_xml())
+        _write(
+            os.path.join(cfe, "Catalogs", "Goods", "Ext", "ObjectModule.bsl"),
+            textwrap.dedent("""\
+                &Before("Filling")
+                Procedure dx_Filling(FillingData, StandardProcessing)
+                EndProcedure
+
+                &After("OnWrite")
+                Procedure dx_OnWrite(Cancel)
+                EndProcedure
+
+                &around("BeforeWrite")
+                Procedure dx_BeforeWrite(Cancel)
+                EndProcedure
+
+                &ChangeAndValidate("Check")
+                Function dx_Check()
+                    Return True;
+                EndFunction
+
+                // &Around("Unused")
+                Procedure dx_NotAnOverride()
+                EndProcedure
+            """),
+        )
+
+        db_path = IndexBuilder().build(cf, build_calls=False, build_metadata=False, build_fts=False)
+
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM extension_overrides").fetchall()
+        conn.close()
+
+        assert len(rows) == 4
+        by_method = {r["target_method"]: dict(r) for r in rows}
+        assert {m: (ov["annotation"], ov["extension_method"]) for m, ov in by_method.items()} == {
+            "Filling": ("Перед", "dx_Filling"),
+            "OnWrite": ("После", "dx_OnWrite"),
+            "BeforeWrite": ("Вместо", "dx_BeforeWrite"),
+            "Check": ("ИзменениеИКонтроль", "dx_Check"),
+        }
+        assert all(ov["target_method_line"] for ov in by_method.values())
+
     def test_source_module_linked(self, tmp_path, monkeypatch):
         """Overrides link to source module via source_module_id and source_path."""
         monkeypatch.setenv("RLM_INDEX_DIR", str(tmp_path / "idx"))
@@ -1368,6 +1439,29 @@ def _ext_env(tmp_path, ext_bsl, main_bsl=_MAIN_BSL):
     _write(os.path.join(cfe, "Catalogs", "Номенклатура", "Ext", "ObjectModule.bsl"), ext_bsl)
     db_path = IndexBuilder().build(cf, build_calls=False, build_metadata=False, build_fts=False)
     return cf, cfe, IndexReader(db_path)
+
+
+_EXT_ENGLISH_AROUND = (
+    '&Around("ПередЗаписью")\nProcedure мр_ПередЗаписью(Отказ)\n    // МАРКЕР_АНГЛИЙСКОГО_ПЕРЕХВАТА\nEndProcedure\n'
+)
+
+
+def test_english_annotation_on_public_helpers(tmp_path, monkeypatch):
+    """Английская аннотация видна всем публичным путям с русским видом: живой обход,
+    индекс и тело перехвата в read_procedure."""
+    monkeypatch.setenv("RLM_INDEX_DIR", str(tmp_path / "idx"))
+    cf, cfe, reader = _ext_env(tmp_path, _EXT_ENGLISH_AROUND)
+    try:
+        bsl = _bsl_for(cf, reader)
+        live = bsl["find_ext_overrides"](cfe)["overrides"]
+        assert [(r["target_method"], r["annotation"]) for r in live] == [("ПередЗаписью", "Вместо")]
+        indexed = bsl["get_overrides"]()["overrides"]
+        assert [(r["target_method"], r["annotation"]) for r in indexed] == [("ПередЗаписью", "Вместо")]
+        text = bsl["read_procedure"](_MAIN_REL, "ПередЗаписью", include_overrides=True)
+        assert "Перехвачен &Вместо в расширении" in text, text
+        assert "МАРКЕР_АНГЛИЙСКОГО_ПЕРЕХВАТА" in text, text
+    finally:
+        reader.close()
 
 
 def test_multiline_interceptor_body_is_found(tmp_path, monkeypatch):

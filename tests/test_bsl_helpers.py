@@ -1963,6 +1963,23 @@ def test_help_subscriptions():
         assert "find_event_subscriptions" in text
 
 
+def test_help_extension_annotations_both_script_variants():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        bsl, _ = _make_full_fixture(tmpdir)
+        for query in ("&Before", "&After", "&Around", "&ChangeAndValidate", "&Перед", "&ИзменениеИКонтроль"):
+            assert bsl["help"](query).startswith("GET OVERRIDES"), query
+        assert not bsl["help"]("work around partial results").startswith("GET OVERRIDES")
+        assert not bsl["help"]("BeforeWrite").startswith("GET OVERRIDES")
+        pairs = [
+            ('&Before("Filling")', '&Перед("ОбработкаЗаполнения")'),
+            ('&After("OnWrite")', '&После("ПриЗаписи")'),
+            ('&Around("BeforeWrite")', '&Вместо("ПередЗаписью")'),
+            ('&ChangeAndValidate("Posting")', '&ИзменениеИКонтроль("ОбработкаПроведения")'),
+        ]
+        for en, ru in pairs:
+            assert bsl["help"](en).splitlines()[0] == bsl["help"](ru).splitlines()[0], en
+
+
 def test_help_movements():
     with tempfile.TemporaryDirectory() as tmpdir:
         bsl, _ = _make_full_fixture(tmpdir)

@@ -27081,7 +27081,20 @@ def make_bsl_helpers(
         " unique_extensions=N, config_level_overrides=N}"
         "  # stats full iff partial=False; row['extension_file'] — исполним",
         "extension",
-        ["перехват", "override", "расширен", "extension", "вместо", "после", "перед"],
+        [
+            "перехват",
+            "override",
+            "расширен",
+            "extension",
+            "вместо",
+            "после",
+            "перед",
+            "&изменениеиконтроль",
+            "&before",
+            "&after",
+            "&around",
+            "&changeandvalidate",
+        ],
         "GET OVERRIDES:\n"
         "  result = get_overrides('Номенклатура')\n"
         "  for ov in result['overrides']:\n"

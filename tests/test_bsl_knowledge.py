@@ -251,6 +251,17 @@ def test_match_recipe_aliases():
     assert _match_recipe("exchange data with external system") == "интеграция"
 
 
+def test_match_recipe_english_extension_annotations():
+    for query in (
+        '&Before("Filling")',
+        "&After",
+        '&Around("BeforeWrite")',
+        "&ChangeAndValidate",
+        "&ИзменениеИКонтроль",
+    ):
+        assert _match_recipe(query) == "расширения", query
+
+
 def test_match_recipe_form_events():
     """'события формы' recipe matches form-related queries."""
     assert _match_recipe("события формы документа") == "события формы"

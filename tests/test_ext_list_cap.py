@@ -171,6 +171,7 @@ def test_warnings_truncated_above_cap(monkeypatch):
     assert "30" in w  # число расширений
     assert "detect_extensions()" in w
     assert "ChangeAndValidate" in w  # аннотации сохранены (контракт test_warnings_main_with_extensions)
+    assert "Around" in w and "Instead" not in w  # английский аналог &Вместо — Around
     # НЕ должно быть дампа путей расширений.
     assert "/tmp/cfe/Ext" not in w
     assert "р0_" not in w and "Расш0" not in w
@@ -185,6 +186,7 @@ def test_warnings_full_at_cap(monkeypatch):
     assert "Расш0" in w and "Расш19" in w  # полный список имён
     assert "/tmp/cfe/Ext000" in w  # путь конкретного расширения присутствует
     assert "ChangeAndValidate" in w
+    assert "Around" in w and "Instead" not in w
 
 
 def test_warnings_disabled_cap_keeps_full(monkeypatch):
@@ -244,6 +246,7 @@ def test_strategy_main_no_truncation_at_cap(monkeypatch):
     assert _shown_count_headers(text) == set()
     assert "20 EXTENSIONS DETECTED" in text
     assert "get_overrides(" in text
+    assert "&Вместо (Around)" in text and "Instead" not in text
 
 
 def test_strategy_main_cap_plus_one(monkeypatch):

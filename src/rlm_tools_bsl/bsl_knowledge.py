@@ -1217,6 +1217,11 @@ _RECIPE_ALIASES: dict[str, str] = {
     "&перед": "расширения",
     "&после": "расширения",
     "&вместо": "расширения",
+    "&изменениеиконтроль": "расширения",
+    "&before": "расширения",
+    "&after": "расширения",
+    "&around": "расширения",
+    "&changeandvalidate": "расширения",
     # «достижимость»
     "reachability": "достижимость",
     "путь вызовов": "достижимость",
@@ -2177,7 +2182,7 @@ def _extension_strategy(ext_context, ext_overrides: dict, *, slim: bool = False)
             (f"\n== {header} ==\n" if slim else f"\n{header} ")
             + "(name/prefix/overrides_count в extension_context.nearby_extensions)\n"
             "Extensions OVERRIDE methods in this config via annotations and form event/command callType (form XML):\n"
-            "  &Перед (Before), &После (After), &Вместо (Instead), &ИзменениеИКонтроль (ChangeAndValidate)\n"
+            "  &Перед (Before), &После (After), &Вместо (Around), &ИзменениеИКонтроль (ChangeAndValidate)\n"
             "YOU MUST mention overridden methods in your response.\n"
             "Extension files are OUTSIDE the sandbox: read_file/grep/glob_files on '../' paths raise PermissionError.\n"
             "BUT: if find_module returned a path starting with '../' — it is an extension file; pass it directly\n"
