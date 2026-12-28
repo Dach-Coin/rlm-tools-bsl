@@ -16,6 +16,7 @@ from rlm_tools_bsl.bsl_index import (
     IndexReader,
     _extract_code_usages,
 )
+from rlm_tools_bsl.helpers import make_helpers
 from rlm_tools_bsl.bsl_xml_parsers import (
     _CODE_MANAGER_COLLECTIONS,
     _CODE_QUERY_COLLECTIONS,
@@ -40,6 +41,20 @@ _CF_CONFIG_XML = """<?xml version="1.0" encoding="UTF-8"?>
 _DOC_DESCRIPTOR_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
   <Document><Properties><Name>ПриобретениеТоваровУслуг</Name></Properties></Document>
+</MetaDataObject>
+"""
+
+_CATALOG_DESCRIPTOR_XML = _DOC_DESCRIPTOR_XML.replace("Document>", "Catalog>").replace(
+    "ПриобретениеТоваровУслуг", "Товары"
+)
+_CFE_CONFIG_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <Configuration><Properties>
+    <ObjectBelonging>Adopted</ObjectBelonging>
+    <Name>Доработки</Name>
+    <ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>
+    <NamePrefix>доп_</NamePrefix>
+  </Properties></Configuration>
 </MetaDataObject>
 """
 
@@ -338,6 +353,16 @@ def _make_helpers(base, idx_reader, grep_fn=None):
     )
 
 
+def _make_live_helpers(base, idx_reader=None, **kwargs):
+    """Хелперы с настоящими grep/glob по диску — как в песочнице (у `_make_helpers` поиск заглушен)."""
+    from rlm_tools_bsl.bsl_helpers import make_bsl_helpers
+
+    files, resolve_safe = make_helpers(str(base), idx_reader=idx_reader)
+    return make_bsl_helpers(
+        str(base), resolve_safe, files["read_file"], files["grep"], files["glob_files"], idx_reader=idx_reader, **kwargs
+    )
+
+
 class TestHelper:
     def test_find_code_usages_fast_path(self, cf_index):
         reader, base, _, _ = cf_index
@@ -402,6 +427,56 @@ class TestHelper:
         res = helpers["find_code_usages"]("Документ.ПриобретениеТоваровУслуг")
         assert res["partial"] is True
         assert "hint" in res["_meta"]
+
+    @pytest.mark.parametrize("layout", ["cf", "edt"])
+    def test_live_rows_name_the_module_of_usage(self, tmp_path, monkeypatch, layout):
+        """`object_name`/`category`/`module_type` — модуль, где стоит обращение, как в строках индекса; раньше живой
+        поиск ставил туда искомый объект и пустые строки."""
+        monkeypatch.setenv("RLM_INDEX_DIR", str(tmp_path / "idx"))
+        base = tmp_path / "src"
+        ext = "Ext/" if layout == "cf" else ""
+        call = "Процедура П() Экспорт\n\tС = Справочники.Товары.ПустаяСсылка();\nКонецПроцедуры\n"
+        _write(base / "Configuration.xml", _CF_CONFIG_XML)
+        _write(base / "Catalogs" / "Товары.xml", _CATALOG_DESCRIPTOR_XML)
+        for rel in (
+            f"CommonModules/Склад/{ext}Module.bsl",
+            f"Documents/Заказ/{ext}ObjectModule.bsl",
+            f"Documents/Заказ/Forms/Форма/{ext + 'Form/' if ext else ''}Module.bsl",
+            f"{'Ext' if ext else 'Configuration'}/SessionModule.bsl",
+        ):
+            _write(base / rel, call)
+
+        reader = IndexReader(IndexBuilder().build(str(base)))
+        try:
+            by_index = _make_live_helpers(base, reader)["find_code_usages"]("Справочник.Товары")["usages"]
+        finally:
+            reader.close()
+        live = _make_live_helpers(base)["find_code_usages"]("Справочник.Товары")["usages"]
+
+        def place(rows):
+            return sorted(
+                (r["path"], r["line"], r["object_name"], r["category"], r["module_type"], r["owner"]) for r in rows
+            )
+
+        assert len(live) == 4
+        assert place(live) == place(by_index)
+        assert [set(r) for r in live] == [set(r) for r in by_index]
+        assert ("Documents", "Заказ") in {(r["category"], r["object_name"]) for r in live}
+
+    def test_live_rows_in_extension_name_its_module(self, tmp_path):
+        base = tmp_path / "cf"
+        _write(base / "Configuration.xml", _CF_CONFIG_XML)
+        _write(base / "Catalogs" / "Товары.xml", _CATALOG_DESCRIPTOR_XML)
+        cfe = tmp_path / "cfe"
+        _write(cfe / "Configuration.xml", _CFE_CONFIG_XML)
+        _write(
+            cfe / "CommonModules" / "Доп" / "Ext" / "Module.bsl",
+            "Процедура П() Экспорт\n\tС = Справочники.Товары.ПустаяСсылка();\nКонецПроцедуры\n",
+        )
+        rows = _make_live_helpers(base, extension_paths=[str(cfe)])["find_code_usages"]("Справочник.Товары")["usages"]
+        assert [(r["object_name"], r["category"], r["module_type"], r["owner"]) for r in rows] == [
+            ("Доп", "CommonModules", "Module", "extension:Доработки")
+        ]
 
 
 # ---------------------------------------------------------------------------
