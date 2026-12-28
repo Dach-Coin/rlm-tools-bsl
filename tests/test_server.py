@@ -3278,3 +3278,75 @@ def test_loaded_index_gets_no_missing_hint(monkeypatch):
             assert not any(_UNREADABLE_MARK in w for w in warnings), warnings
         finally:
             _rlm_end(result["session_id"])
+
+
+class TestUnknownToolParameter:
+    """Имя параметра, которого у тула нет, — отказ с перечнем допустимых, а не молча отброшенный аргумент."""
+
+    @staticmethod
+    def _call(name, args):
+        import asyncio
+
+        from rlm_tools_bsl import server
+
+        res = asyncio.run(server.mcp.call_tool(name, args))
+        return json.loads((res[0] if isinstance(res, tuple) else res)[0].text)
+
+    @pytest.mark.parametrize(
+        ("tool", "args", "unknown", "known"),
+        [
+            ("rlm_start", {"query": "q", "path": ".", "timeout": 5}, "'timeout'", "execution_timeout_seconds"),
+            ("rlm_execute", {"sid": "x", "code": "1", "detail": "full"}, "'detail'", "detail_level"),
+            ("rlm_end", {"session": "x"}, "'session'", "session_id, sid"),
+            ("rlm_projects", {"action": "list", "nme": "x", "pth": "y"}, "'nme', 'pth'", "new_name"),
+            ("rlm_index", {"action": "info", "pth": "x"}, "'pth'", "action"),
+        ],
+    )
+    def test_refused_with_known_names(self, tool, args, unknown, known):
+        from mcp.server.fastmcp.exceptions import ToolError
+
+        with pytest.raises(ToolError) as err:
+            self._call(tool, args)
+        text = str(err.value)
+        assert text.startswith(f"{tool}: неизвестный параметр {unknown};")
+        assert known in text.split("Допустимые параметры: ")[1]
+
+    def test_refusal_opens_no_session(self, tmp_path):
+        from mcp.server.fastmcp.exceptions import ToolError
+
+        from rlm_tools_bsl import server
+
+        before = set(server._sandboxes)
+        with pytest.raises(ToolError):
+            self._call("rlm_start", {"query": "q", "path": str(tmp_path), "timeout": 5})
+        assert set(server._sandboxes) == before
+
+    def test_known_names_reach_the_tool(self):
+        # Оба имени идентификатора сессии объявлены (issue #40) и проверку проходят.
+        for key in ("session_id", "sid"):
+            assert "error" in self._call("rlm_execute", {key: "нет-такой", "code": "1"})
+
+    def test_unregistered_tool_is_reported_as_before(self):
+        from mcp.server.fastmcp.exceptions import ToolError
+
+        with pytest.raises(ToolError, match="Unknown tool: rlm_none"):
+            self._call("rlm_none", {"a": 1})
+
+    def test_client_gets_a_tool_error(self):
+        """Тот же отказ через протокол: ответ с ``isError``, а не разрыв сеанса."""
+        import asyncio
+
+        from mcp.shared.memory import create_connected_server_and_client_session
+
+        from rlm_tools_bsl import server
+
+        async def scenario():
+            async with create_connected_server_and_client_session(server.mcp._mcp_server) as client:
+                refused = await client.call_tool("rlm_execute", {"sid": "x", "code": "1", "detail": "full"})
+                served = await client.call_tool("rlm_projects", {"action": "list"})
+                return refused, served
+
+        refused, served = asyncio.run(scenario())
+        assert refused.isError is True
+        assert "detail_level" in refused.content[0].text
+        assert served.isError is False
