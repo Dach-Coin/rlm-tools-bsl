@@ -24205,17 +24205,31 @@ def make_bsl_helpers(
                 "catalog_errors",
             ):
                 result["_meta"][key] = grep_status[key]
+            # Модуль, где стоит обращение, — из того же живого каталога, по которому искал safe_grep, и один раз на
+            # файл: поля описывают МЕСТО обращения, как на индексном маршруте, а не искомый объект.
+            hit_files = {hit["file"] for hit in grep_status["results"]}
+            places = {
+                rel: {
+                    "object_name": info.object_name,
+                    "category": info.category,
+                    "module_type": info.module_type,
+                    "owner": _owner_for(rel),
+                }
+                for rel, info in _ensure_live_bsl_catalog()
+                if rel in hit_files
+            }
             for hit in grep_status["results"]:
+                place = places[hit["file"]]
                 usages.append(
                     {
                         "path": hit["file"],
-                        "object_name": short_name,
-                        "category": "",
-                        "module_type": "",
+                        "object_name": place["object_name"],
+                        "category": place["category"],
+                        "module_type": place["module_type"],
                         "line": hit["line"],
                         "kind": "unknown",
                         "member": None,
-                        "owner": _owner_for(hit["file"]),
+                        "owner": place["owner"],
                     }
                 )
         except Exception as exc:
