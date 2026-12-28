@@ -12,6 +12,7 @@ Plus the opt-in ``find_call_hierarchy(..., include_triggers=True)`` leaf annotat
 """
 
 import os
+import re
 import sqlite3
 import textwrap
 
@@ -407,3 +408,26 @@ def test_hierarchy_include_triggers_annotates_node(built):
         assert "subscription" in types
     finally:
         reader2.close()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "\tМодуль.Метод(А, Б.В(Г).Д(Е));",
+        "\tА.Б.В.Г(1); Имя Другое(2) + X1_ (3)",
+        "\tДлинноеИмяБезСкобки = Ещё.ОдноДлинноеИмя + 5Число(1);",
+        "\tМассив[Инд(0)].Поле.Метод (1).Цепь(); _п(); Х.(1); .Я()",
+        "\tFoo.Bar(Баз(Qux . Zed(1)))",
+        "\t((Имя)(Б))",
+    ],
+)
+def test_call_patterns_match_whole_names_only(code):
+    """`\\b` в регулярках вызова — ускорение: совпадения те же, что у поиска без него."""
+    from rlm_tools_bsl.bsl_index import _QUALIFIED_CALL_RE, _SIMPLE_CALL_RE
+
+    for fast in (_QUALIFIED_CALL_RE, _SIMPLE_CALL_RE):
+        plain = re.compile(fast.pattern.removeprefix(r"\b"))
+        assert plain.pattern != fast.pattern
+        assert [(m.span(), m.groups()) for m in fast.finditer(code)] == [
+            (m.span(), m.groups()) for m in plain.finditer(code)
+        ]
