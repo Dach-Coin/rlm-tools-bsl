@@ -13,7 +13,7 @@ jobs:
   # поэтому раньше и публичный GitHub Release, и публикация на PyPI могли уехать
   # при красном CI. Гейтить только `publish` недостаточно: job `release` создаёт
   # ПУБЛИЧНЫЙ релиз, и без needs он отработал бы до окончания тестов — получился бы
-  # публичный релиз без пакета и с красным CI. Цепочка: quality -> release -> publish -> smoke.
+  # публичный релиз без пакета и с красным CI. Цепочка: quality, scan -> release -> publish -> smoke.
   quality:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -56,8 +56,18 @@ jobs:
           PKG=$(uv run python -c "import importlib.metadata as im; print(im.version('rlm-tools-bsl'))")
           test "$TAG" = "$PKG" || { echo "тег $TAG != пакет $PKG"; exit 1; }
 
+  # Тесты проверяют код, а ответы собранного пакета с прошлым выпуском сверяет
+  # сканер: если что-то работало и перестало, релиз не создаётся, а карта сбоев
+  # остаётся в артефакте release-map. Как читать остановку - tests/release_scan/README.md.
+  scan:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-scan.yml
+    with:
+      source: true
+
   release:
-    needs: quality
+    needs: [quality, scan]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

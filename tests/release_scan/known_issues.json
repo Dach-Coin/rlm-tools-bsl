@@ -1,0 +1,112 @@
+[
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/105",
+    "title": "find_code_usages, find_references_to_object: пропущенные и лишние использования объекта",
+    "checks": [
+      "ref.*.SessionParameter.*",
+      "ref.*.FunctionalOptionsParameter.*",
+      "ref.*.Sequence.*",
+      "ref.AccumulationRegister.*.Document.*",
+      "ref.CommonModule.*.EventSubscription.*",
+      "ref.CommonModule.*.ScheduledJob.*",
+      "ref.InformationRegister.*.Task.*"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/106",
+    "title": "find_callers_context: вызывающие теряются или приходят чужие, а ответ выглядит полным",
+    "checks": [
+      "calls.hint.unknown",
+      "same.cf-live.find_callers*"
+    ],
+    "causes": [
+      "callers-shadowed",
+      "hint-lost"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/107",
+    "title": "parse_form: существующая форма не попадает в ответ, как будто её нет",
+    "causes": [
+      "form-silent"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/108",
+    "title": "find_data_path, find_templates, find_attributes: из основной сессии не видны расширения",
+    "causes": [
+      "fact-ext.attribute",
+      "fact-ext.form"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/109",
+    "title": "Структура метаданных: часть модулей, реквизитов и элементов не видна, ответ без пометки",
+    "checks": [
+      "module.Bots/*.поиск",
+      "module.IntegrationServices/*.поиск",
+      "module.Sequences/*.поиск"
+    ],
+    "causes": [
+      "format-analyze_object.templates",
+      "index-get_object_full_structure.templates",
+      "fact-predefined",
+      "object-missing"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/110",
+    "title": "find_register_writers, find_register_movements: не видно, что регистр пишет и другой код",
+    "causes": [
+      "fact-writers"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/112",
+    "title": "extract_procedures, find_definition, read_procedure: КонецПроцедуры не в начале строки, и следующий метод пропадает",
+    "checks": [
+      "module.CommonModules/Сложный/*",
+      "definition.CommonModules/Сложный/*"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/113",
+    "title": "detect_extensions, get_overrides: подключается расширение чужого проекта, правка своего после index update не видна",
+    "checks": [
+      "update.override.*"
+    ],
+    "causes": [
+      "foreign-extension"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/114",
+    "title": "parse_form, find_predefined, find_http_services, find_xdto_packages: проект EDT и выгрузка Конфигуратора дают разные ответы",
+    "causes": [
+      "format-parse_form.events",
+      "format-find_predefined.code",
+      "format-get_object_full_structure.code",
+      "format-find_http_services.method",
+      "format-find_xdto_packages.types"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/115",
+    "title": "get_object_full_structure, find_attributes, rlm_execute, rlm_projects: ответ не говорит, что именно не так с вызовом",
+    "causes": [
+      "twins-silent",
+      "bad-value",
+      "traceback-noise",
+      "not-flagged",
+      "password-unclear"
+    ]
+  },
+  {
+    "url": "https://github.com/Dach-Coin/rlm-tools-bsl/issues/116",
+    "title": "git_search, count_matches: отказ вместо ответа на Linux и на большой выгрузке",
+    "causes": [
+      "git-range"
+    ],
+    "actual": "Invalid collation character"
+  }
+]
