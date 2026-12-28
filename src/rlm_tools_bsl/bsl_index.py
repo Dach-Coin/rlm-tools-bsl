@@ -30,6 +30,7 @@ from enum import Enum
 from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
 from typing import NamedTuple
+from urllib.parse import quote
 
 from rlm_tools_bsl._git_process import run_git
 from rlm_tools_bsl._index_snapshot import load_snapshot, remove_snapshot
@@ -3263,13 +3264,23 @@ def get_index_db_path(base_path: str) -> Path:
     return index_dir / db_name
 
 
+def _readonly_uri(db_path: str | Path) -> str:
+    """URI SQLite, открывающий файл индекса только на чтение.
+
+    В URI ``#`` начинает фрагмент, ``?`` — параметры, а ``%XX`` раскодируется, поэтому путь с такими символами
+    без экранирования открывает другой файл или не открывается вовсе. Разделители и двоеточие диска остаются как есть.
+    ``Path.as_uri()`` не подходит: сетевой путь он превращает в ``file://сервер/...``, а SQLite принимает
+    в этом месте только пустое имя или ``localhost``."""
+    return f"file:{quote(str(db_path), safe='/:' + os.sep)}?mode=ro"
+
+
 # ---------------------------------------------------------------------------
 # Freshness check
 # ---------------------------------------------------------------------------
 def _read_index_meta(db_path: Path) -> dict[str, str] | None:
     """Read index_meta table from SQLite. Returns None on any error."""
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
         conn.row_factory = sqlite3.Row
     except sqlite3.Error:
         return None
@@ -3340,7 +3351,7 @@ def content_sample_check(db_path: Path, base_path: str) -> tuple[str, int]:
     sample_threshold = int(os.environ.get("RLM_INDEX_SAMPLE_THRESHOLD", "30"))
 
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
         conn.row_factory = sqlite3.Row
     except sqlite3.Error:
         return "unavailable", 0
@@ -11469,7 +11480,7 @@ class IndexBuilder:
             return
         valid = False
         try:
-            probe = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            probe = sqlite3.connect(_readonly_uri(db_path), uri=True)
             try:
                 probe.execute("SELECT 1 FROM index_meta LIMIT 1").fetchone()
                 # table_info columns: (cid, name, type, notnull, dflt_value, pk).
@@ -14241,7 +14252,7 @@ class IndexReader:
         self._lock = __import__("threading").Lock()
         # Open in read-only mode via URI
         self._conn = sqlite3.connect(
-            f"file:{self._db_path}?mode=ro",
+            _readonly_uri(self._db_path),
             uri=True,
             check_same_thread=False,
         )

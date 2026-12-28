@@ -5,6 +5,7 @@ and path/env helpers.
 """
 
 import json
+import os
 import sqlite3
 import time
 
@@ -15,9 +16,11 @@ from rlm_tools_bsl.bsl_index import (
     IndexReader,
     IndexStatus,
     _read_index_meta,
+    _readonly_uri,
     check_index_freshness,
     check_index_strict,
     check_index_usable,
+    content_sample_check,
     get_index_db_path,
     get_index_dir,
     index_incomplete,
@@ -536,6 +539,58 @@ class TestIncompleteRecovery:
 # =====================================================================
 # Finding #1d (v1.26.0): defensive reader (_transient_safe + ZERO_STATS + gate)
 # =====================================================================
+
+
+class TestIndexPathInUri:
+    """Каталог индекса с символами, которые в URI служебные: ``#`` (фрагмент), ``%XX`` (код символа), ``?`` (параметры)."""
+
+    NAMES = ["1c#index", "a%20b", "100%", "ин декс", "a&mode=rw"]
+    if os.name != "nt":
+        NAMES.append("a?b")
+
+    @pytest.mark.parametrize("name", NAMES)
+    def test_index_is_readable(self, tmp_bsl_project, tmp_path_factory, monkeypatch, name):
+        root = tmp_path_factory.mktemp("root")
+        monkeypatch.setenv("RLM_INDEX_DIR", str(root / name))
+        base = str(tmp_bsl_project)
+        builder = IndexBuilder()
+        db_path = builder.build(base)
+
+        assert _read_index_meta(db_path) is not None
+        assert content_sample_check(db_path, base)[0] != "unavailable"
+        assert check_index_usable(db_path, base) == IndexStatus.FRESH
+        reader = IndexReader(db_path)
+        try:
+            assert reader.get_statistics()["modules"] > 0
+        finally:
+            reader.close()
+
+        # Исправный индекс вторая сборка не принимает за повреждённый: файл очищается на месте, а не удаляется.
+        inode = os.stat(db_path).st_ino
+        builder.build(base)
+        assert os.stat(db_path).st_ino == inode
+        # Рядом не остаётся файла с обрезанным именем (`1c` вместо `1c#index`).
+        assert [p.name for p in root.iterdir()] == [name]
+
+    @pytest.mark.parametrize("name", NAMES)
+    def test_connection_is_read_only(self, tmp_path, name):
+        db_path = tmp_path / name
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("CREATE TABLE t (x)")
+        conn.commit()
+        conn.close()
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
+        try:
+            assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 0
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                conn.execute("INSERT INTO t VALUES (1)")
+        finally:
+            conn.close()
+
+    def test_missing_file_is_not_created(self, tmp_path):
+        with pytest.raises(sqlite3.OperationalError):
+            sqlite3.connect(_readonly_uri(tmp_path / "нет#такого.db"), uri=True).execute("SELECT 1 FROM t")
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestDefensiveReader:
