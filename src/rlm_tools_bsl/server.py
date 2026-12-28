@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 import anyio
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
 
@@ -108,11 +109,45 @@ logging.basicConfig(level=logging.INFO, encoding="utf-8")
 # bsl_index, чтобы get_index_info называл свежесть тем же правилом).
 logger = logging.getLogger(__name__)
 
+
+class _StrictArgsMCP(FastMCP):
+    """FastMCP, который отказывает в вызове с неизвестным именем параметра.
+
+    Модель аргументов FastMCP лишние поля отбрасывает молча: ``rlm_execute(detail='full')`` исполнялся с
+    ``detail_level='compact'``, и агент считал настройку применённой. Проверка стоит до разбора значений и до самого
+    тула, поэтому отказ ничего не меняет: сессия не создана, код не исполнен. Ошибка — ``ToolError``, как у неверного
+    типа или значения известного параметра."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._known_params: dict[str, tuple[str, ...]] = {}
+
+    async def call_tool(self, name, arguments):
+        known = self._known_params.get(name)
+        if known is None:
+            # Схемы собираются один раз: параметры тула за время жизни сервера не меняются. Незнакомое имя тула
+            # (или снятый с регистрации rlm_help) уходит в FastMCP, и отказ по нему прежний.
+            self._known_params.update(
+                {tool.name: tuple(tool.inputSchema.get("properties", ())) for tool in await self.list_tools()}
+            )
+            known = self._known_params.get(name)
+        if known is not None:
+            unknown = [arg for arg in arguments if arg not in known]
+            if unknown:
+                message = (
+                    f"{name}: неизвестный параметр {', '.join(map(repr, unknown))}; вызов не выполнен. "
+                    f"Допустимые параметры: {', '.join(known)}"
+                )
+                logger.info("%s", message)
+                raise ToolError(message)
+        return await super().call_tool(name, arguments)
+
+
 # v1.41.0: инструкция сервера — не больше 220 символов (задача 9 плана): предпочтение
 # перед сырым grep, порядок rlm_start → rlm_execute, явный выбор доменов для BSL в slim
 # и справка по надобности. Перечень ключей живёт в описании rlm_start.domains и в ответе
 # на ошибочный старт — сюда не дублируется.
-mcp = FastMCP(
+mcp = _StrictArgsMCP(
     "rlm-tools-bsl",
     stateless_http=True,
     instructions=(
