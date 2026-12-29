@@ -26,6 +26,26 @@ from rlm_tools_bsl.format_detector import detect_format
 from rlm_tools_bsl.bsl_helpers import make_bsl_helpers, parse_metadata_xml
 
 
+# Что обязаны вернуть хелперы на фикстуре. Без сверки шаг CI оставался зелёным и при пустых ответах.
+EXPECTED = {
+    "Инициализация хелперов": "OK",
+    "tree()": "42 строк",
+    "find_module('ОбщегоНазначения')": "1 результатов",
+    "find_by_type('Documents')": "3 результатов",
+    "extract_procedures(ОбщегоНазначения)": "13 процедур",
+    "find_exports(ОбщегоНазначения)": "8 экспортов",
+    "find_callers('ПроверитьЗаполнениеРеквизитов')": "3 вызовов",
+    "grep('ОбработкаПроведения', '.')": "1 совпадений",
+    "glob_files('**/*.bsl')": "8 файлов",
+    "parse_metadata_xml(ПриходнаяНакладная)": "3 рекв., 1 ТЧ",
+    "parse_metadata_xml(ТоварыНаСкладах)": "2 изм., 1 рес.",
+    "parse_form(ПриходнаяНакладная, ФормаДокумента)": "1 форм",
+    "find_event_subscriptions()": "1 подписок",
+    "find_scheduled_jobs()": "1 заданий",
+    "find_register_movements('ПриходнаяНакладная')": "1 регистров",
+}
+
+
 def setup_helpers(base_path):
     """Инициализация хелперов для фикстуры."""
     helpers, resolve_safe = make_helpers(base_path)
@@ -172,6 +192,20 @@ def print_results(results):
     print()
 
 
+def mismatches(results):
+    """Строки, где ответ хелпера разошёлся с ``EXPECTED``, включая пропавшие операции."""
+    actual = {name: result for name, _ms, result in results}
+    return [
+        f"{name}: ожидалось {EXPECTED.get(name)!r}, получено {actual.get(name)!r}"
+        for name in sorted(EXPECTED.keys() | actual.keys())
+        if EXPECTED.get(name) != actual.get(name)
+    ]
+
+
 if __name__ == "__main__":
     results = run_benchmarks()
     print_results(results)
+    errors = mismatches(results)
+    if errors:
+        print("ОШИБКА: ответы хелперов на фикстуре изменились:", *errors, sep="\n  ")
+        sys.exit(1)
