@@ -36,7 +36,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev
 
+      # Как в release.yml: под pwsh шаг смотрит только на последнюю команду, и отказ
+      # `ruff check` на Windows терялся.
       - name: Lint & format check
+        shell: bash
         run: |
           uv run ruff check src/ tests/
           uv run ruff format --check src/ tests/
