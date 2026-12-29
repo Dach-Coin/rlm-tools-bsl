@@ -19,6 +19,13 @@ def pytest_configure(config):
     )
 
 
+def pytest_report_header(config):
+    """Версия SQLite в шапке прогона: от неё зависят тесты плана запроса, а раннеры меняют её без нас."""
+    import sqlite3
+
+    return f"sqlite: {sqlite3.sqlite_version}"
+
+
 @pytest.fixture(autouse=True)
 def _strategy_mode_default(request, monkeypatch):
     """Pin RLM_STRATEGY_MODE for every test based on marker presence.

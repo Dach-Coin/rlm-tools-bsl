@@ -68,6 +68,9 @@ pythonpath = ["tests"]
 markers = [
     "strategy_mode_slim: run test under RLM_STRATEGY_MODE=slim (default in tests is 'full')",
 ]
+# Причины пропусков и самые долгие тесты видны в журнале каждого прогона: так замедление и тест, который
+# не выполняется нигде, заметны сразу.
+addopts = "-ra --durations=25"
 
 [tool.ruff]
 line-length = 120
