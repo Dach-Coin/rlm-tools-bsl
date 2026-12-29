@@ -19,6 +19,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.12"]
+    env:
+      # На 3.12 строки для покрытия отмечает сам Python (sys.monitoring), это быстрее
+      # трассировки. На 3.10 такого механизма нет.
+      COVERAGE_CORE: ${{ matrix.python-version == '3.12' && 'sysmon' || 'ctrace' }}
 
     steps:
       - uses: actions/checkout@v7
