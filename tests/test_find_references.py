@@ -660,9 +660,11 @@ class TestFindReferencesToObject:
     def test_kinds_filter(self, refs_cf_fixture):
         reader, base, _ = refs_cf_fixture
         helpers = _stub_helpers(base, reader)
-        result = helpers["find_references_to_object"]("Catalog.Контрагенты", kinds=["attribute_type"])
-        for r in result["references"]:
-            assert r["kind"] == "attribute_type"
+        everything = helpers["find_references_to_object"]("Catalog.Контрагенты")["by_kind"]
+        assert len(everything) > 1 and "attribute_type" not in everything
+        result = helpers["find_references_to_object"]("Catalog.Контрагенты", kinds=["subsystem_content"])
+        assert [r["kind"] for r in result["references"]] == ["subsystem_content"]
+        assert helpers["find_references_to_object"]("Catalog.Контрагенты", kinds=["attribute_type"])["references"] == []
 
     def test_not_found_returns_empty(self, refs_cf_fixture):
         # v1.46.0: прежде здесь стоял пустой ответ (`total=0`) — ссылка на несуществующий объект теперь

@@ -4,6 +4,7 @@ Tests: collector, IndexReader.search_objects(), helpers, strategy,
 CLI --no-synonyms flag, incremental update migration, Cyrillic case-insensitive.
 """
 
+import contextlib
 import sqlite3
 
 import pytest
@@ -490,11 +491,15 @@ class TestSearchObjects:
         # Без escape LIKE '%_%' матчит ВСЁ → ранжирование (else: rank=3) вернёт
         # произвольные объекты без '_'. С escape — только литеральные '_'.
         db_path, _ = built_cf_index
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
+            conn.execute(
+                "INSERT INTO object_synonyms (object_name, category, synonym, file) VALUES (?, ?, ?, ?)",
+                ("Обмен_Склад", "CommonModules", "Обмен со складом", "CommonModules/Обмен_Склад.xml"),
+            )
         reader = IndexReader(db_path)
         try:
-            results = reader.search_objects("_")
-            for r in results:
-                assert "_" in r["object_name"] or "_" in (r["synonym"] or ""), r
+            assert len(reader.search_objects("")) > 1, "без объектов без '_' проверять нечего"
+            assert [r["object_name"] for r in reader.search_objects("_")] == ["Обмен_Склад"]
         finally:
             reader.close()
 

@@ -526,11 +526,9 @@ def test_resolve_mapped_drive_returns_unc():
         assert result == "\\\\server\\share\\ERP\\mainconf"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="реестр сетевых дисков есть только на Windows")
 def test_resolve_mapped_drive_no_mapping():
     from rlm_tools_bsl.server import _resolve_mapped_drive
-
-    if sys.platform != "win32":
-        return
 
     import winreg
 
