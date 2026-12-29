@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 # Ensure tests/ is on sys.path so bare imports work on all platforms
@@ -103,6 +104,38 @@ def _isolate_catalog_mode_env(monkeypatch):
     autouse-фикстуры — по образцу ``_isolate_ext_display_env``.
     """
     monkeypatch.delenv("RLM_CATALOG_MODE", raising=False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _tmp_dirs_without_neighbours(tmp_path_factory):
+    """Временный каталог теста лежит в собственном родителе, а не рядом с каталогами прошлых тестов.
+
+    ``detect_extension_context`` при сборке индекса и на ``rlm_start`` осматривает соседей проекта на два
+    уровня вверх. У ``tmp_path`` соседи — каталоги ВСЕХ прошлых тестов, поэтому каждая сборка обходила их
+    заново и суита замедлялась по ходу прогона квадратично. Заодно чужие фикстуры-расширения попадали в ответ,
+    и результат зависел от порядка тестов.
+
+    Уровней два, потому что и обход идёт на два уровня. Тест, которому соседи нужны, создаёт их внутри
+    своего каталога.
+
+    ``tempfile`` переводится туда же: в общем временном каталоге соседи — сам ``pytest-of-<user>`` со всеми
+    тестами и чужие файлы машины, и случайная выгрузка 1С рядом роняла тесты, которые ждут пустого окружения.
+    """
+    original = tmp_path_factory.mktemp
+
+    def mktemp(basename, numbered=True):
+        path = original(basename, numbered=numbered) / "p" / "t"
+        path.mkdir(parents=True)
+        return path
+
+    previous_tempdir = tempfile.tempdir
+    tmp_path_factory.mktemp = mktemp
+    tempfile.tempdir = str(mktemp("tempfile"))
+    try:
+        yield
+    finally:
+        tempfile.tempdir = previous_tempdir
+        tmp_path_factory.mktemp = original
 
 
 @pytest.fixture(autouse=True)
