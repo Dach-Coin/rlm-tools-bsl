@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 # Ensure tests/ is on sys.path so bare imports work on all platforms
@@ -105,8 +106,40 @@ def _isolate_catalog_mode_env(monkeypatch):
     monkeypatch.delenv("RLM_CATALOG_MODE", raising=False)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _tmp_dirs_without_neighbours(tmp_path_factory):
+    """Временный каталог теста лежит в собственном родителе, а не рядом с каталогами прошлых тестов.
+
+    ``detect_extension_context`` при сборке индекса и на ``rlm_start`` осматривает соседей проекта на два
+    уровня вверх. У ``tmp_path`` соседи — каталоги ВСЕХ прошлых тестов, поэтому каждая сборка обходила их
+    заново и суита замедлялась по ходу прогона квадратично. Заодно чужие фикстуры-расширения попадали в ответ,
+    и результат зависел от порядка тестов.
+
+    Уровней два, потому что и обход идёт на два уровня. Тест, которому соседи нужны, создаёт их внутри
+    своего каталога.
+
+    ``tempfile`` переводится туда же: в общем временном каталоге соседи — сам ``pytest-of-<user>`` со всеми
+    тестами и чужие файлы машины, и случайная выгрузка 1С рядом роняла тесты, которые ждут пустого окружения.
+    """
+    original = tmp_path_factory.mktemp
+
+    def mktemp(basename, numbered=True):
+        path = original(basename, numbered=numbered) / "p" / "t"
+        path.mkdir(parents=True)
+        return path
+
+    previous_tempdir = tempfile.tempdir
+    tmp_path_factory.mktemp = mktemp
+    tempfile.tempdir = str(mktemp("tempfile"))
+    try:
+        yield
+    finally:
+        tempfile.tempdir = previous_tempdir
+        tmp_path_factory.mktemp = original
+
+
 @pytest.fixture(autouse=True)
-def _isolate_real_home(tmp_path_factory, monkeypatch):
+def _isolate_real_home(_home_dirs, monkeypatch):
     """Default-isolation: every test writes indexes AND file-cache to tmp dirs.
 
     Without this:
@@ -137,13 +170,29 @@ def _isolate_real_home(tmp_path_factory, monkeypatch):
     """
     import pathlib
 
-    isolated_root = tmp_path_factory.mktemp("rlm_index_root")
-    fake_home = tmp_path_factory.mktemp("rlm_fake_home")
+    case_dir = next(_home_dirs)
+    isolated_root = case_dir / "index"
+    fake_home = case_dir / "home"
+    isolated_root.mkdir(parents=True)
+    fake_home.mkdir()
     monkeypatch.setenv("RLM_INDEX_DIR", str(isolated_root))
     # Файл намеренно не создаётся: нужен только его dirname. load_config()
     # на отсутствующем пути — no-op.
     monkeypatch.setenv("RLM_CONFIG_FILE", str(fake_home / "service.json"))
     monkeypatch.setattr(pathlib.Path, "home", lambda: fake_home)
+
+
+@pytest.fixture(scope="session")
+def _home_dirs(tmp_path_factory):
+    """Каталоги для ``_isolate_real_home``: один общий корень и свой счётчик.
+
+    ``mktemp`` подбирает номер перечислением всего временного каталога сессии. Два вызова на каждый тест
+    перечитывали его заново, а сами добавляли по каталогу и ссылке ``*current``: цена росла квадратично.
+    """
+    import itertools
+
+    root = tmp_path_factory.mktemp("rlm_home")
+    return (root / str(n) for n in itertools.count())
 
 
 @pytest.fixture(autouse=True)
