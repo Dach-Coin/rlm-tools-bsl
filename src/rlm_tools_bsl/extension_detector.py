@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from enum import Enum
@@ -80,27 +81,13 @@ def _parse_config_xml(xml_path: str, directory: str) -> ExtensionInfo | None:
     разобрать, и раньше означал «здесь конфигурации нет».
     """
     try:
-        tree = ET.parse(xml_path)
+        props = _read_cf_properties(xml_path)
     except (ET.ParseError, OSError, LookupError):
         return None
+    if props is None:
+        return None
 
-    root = tree.getroot()
     ns = {"md": _NS_CF}
-
-    # Structure: <MetaDataObject><Configuration><Properties>...
-    config_el = root.find("md:Configuration", ns)
-    if config_el is None:
-        # Try without namespace (shouldn't happen, but be safe)
-        config_el = root.find("Configuration")
-    if config_el is None:
-        return None
-
-    props = config_el.find("md:Properties", ns)
-    if props is None:
-        props = config_el.find("Properties")
-    if props is None:
-        return None
-
     name = _el_text(props, "Name", ns)
     name_prefix = _el_text(props, "NamePrefix", ns)
     ext_purpose = _el_text(props, "ConfigurationExtensionPurpose", ns)
@@ -118,6 +105,32 @@ def _parse_config_xml(xml_path: str, directory: str) -> ExtensionInfo | None:
         name_prefix=name_prefix,
         source_format="cf",
     )
+
+
+def _read_cf_properties(xml_path: str) -> ET.Element | None:
+    """``<Properties>`` конфигурации из ``Configuration.xml``; остаток файла не читается.
+
+    За ``Properties`` идёт ``ChildObjects`` — перечень всех объектов, у крупной конфигурации это почти весь файл.
+    Детектор разбирает дескриптор каждого соседа на каждом `rlm_start` и каждой сборке индекса, а нужны ему
+    четыре свойства из начала. Тот же приём, что у ``format_detector._is_cf_descriptor``.
+    """
+    configuration = (f"{{{_NS_CF}}}Configuration", "Configuration")
+    properties = (f"{{{_NS_CF}}}Properties", "Properties")
+    depth = 0
+    inside = False  # внутри <MetaDataObject><Configuration>
+    with open(xml_path, "rb") as fh:
+        for event, el in ET.iterparse(fh, events=("start", "end")):
+            if event == "start":
+                depth += 1
+                if depth == 2:
+                    inside = el.tag in configuration
+                continue
+            if inside and depth == 3 and el.tag in properties:
+                return el
+            depth -= 1
+            if inside and depth == 1:
+                return None
+    return None
 
 
 def _el_text(parent, tag: str, ns: dict) -> str:
@@ -276,6 +289,98 @@ def resolve_config_root(base_path: str) -> tuple[str, list[ExtensionInfo]]:
         return (base_path, [])
 
 
+class _DirScan:
+    """Содержимое каталогов в пределах ОДНОГО вызова детектора.
+
+    Скан соседей спрашивает у каталога одно и то же по нескольку раз: каталог ли это, лежит ли в нём
+    дескриптор, какие у него подкаталоги, — а на уровне −2 заново обходит только что осмотренный уровень −1.
+    Каждый вопрос был отдельным системным вызовом, и цена `rlm_start` и сборки индекса росла с числом папок
+    рядом с проектом. ``os.scandir`` отвечает на все эти вопросы одним чтением каталога.
+
+    Память живёт ровно один вызов: между вызовами дерево могло измениться.
+    """
+
+    def __init__(self) -> None:
+        self._memo: dict[str, tuple[list[tuple[str, bool]], frozenset[str]]] = {}
+        self._mdo: dict[str, str | None] = {}
+
+    def _read(self, directory: str) -> tuple[list[tuple[str, bool]], frozenset[str]]:
+        cached = self._memo.get(directory)
+        if cached is not None:
+            return cached
+        subdirs: list[tuple[str, bool]] = []
+        names: set[str] = set()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                names.add(entry.name.lower())
+                if entry.name in _SKIP_DIRS or entry.name.startswith("."):
+                    continue
+                linked = _is_link(entry)
+                if linked or entry.is_dir():
+                    subdirs.append((entry.path, linked))
+        self._memo[directory] = found = (subdirs, frozenset(names))
+        return found
+
+    def subdirs(self, directory: str) -> list[tuple[str, bool]]:
+        """``(путь, ссылка ли)`` подкаталогов без служебных и скрытых, в порядке чтения каталога.
+
+        Куда ведёт ссылка, здесь не проверяется — это делает ``_is_subdir`` у потребителя, чтобы ошибка
+        одной ссылки не стоила всего каталога. ``OSError``, если каталог не читается.
+        """
+        return self._read(directory)[0]
+
+    def has_file(self, directory: str, name: str) -> bool:
+        """Есть ли в каталоге файл *name*.
+
+        Прочитанный список отвечает только «точно нет», и регистр сравнивается свободно: на Windows и macOS
+        ``configuration.xml`` — тот же файл. «Есть» и каталог без права на чтение решает файловая система.
+        """
+        try:
+            if name.lower() not in self._read(directory)[1]:
+                return False
+        except OSError:
+            pass
+        return _is_file(os.path.join(directory, name))
+
+    def find_mdo(self, directory: str) -> str | None:
+        """Путь к ``Configuration.mdo`` в непосредственном подкаталоге *directory* либо ``None``."""
+        if directory not in self._mdo:
+            try:
+                subdirs = self.subdirs(directory)
+            except OSError:
+                subdirs = []
+            # Проверка имени вместо чтения подкаталога: им бывает `Catalogs` с тысячами объектов.
+            candidates = (
+                os.path.join(path, "Configuration.mdo") for path, linked in subdirs if _is_subdir(path, linked)
+            )
+            self._mdo[directory] = next(filter(_is_file, candidates), None)
+        return self._mdo[directory]
+
+
+def _is_file(path: str) -> bool:
+    """``Path(path).is_file()`` без накладных расходов ``pathlib``: проверок десятки тысяч, и почти все — «нет»."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return Path(path).is_file()
+
+
+def _is_link(entry: os.DirEntry) -> bool:
+    """Ведёт ли запись в другое место: symlink либо junction (для junction ``is_symlink()`` отвечает False)."""
+    if entry.is_symlink():
+        return True
+    if os.name != "nt":
+        return False
+    # Атрибуты на Windows приходят вместе с самой записью: обращения к диску здесь нет.
+    return bool(entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _is_subdir(path: str, linked: bool) -> bool:
+    return not linked or Path(path).is_dir()
+
+
 def _detect_single(directory: str) -> ExtensionInfo | None:
     """Detect whether *directory* is a 1C configuration (main or extension).
 
@@ -287,40 +392,35 @@ def _detect_single(directory: str) -> ExtensionInfo | None:
     Returns ExtensionInfo or None if not a 1C configuration.
     """
     try:
-        base = Path(directory)
-        if not base.is_dir():
-            return None
+        scan = _DirScan()
+        root = str(Path(directory))  # `directory` приходит от вызывающего и может быть не нормализован
 
         # 1. Check Configuration.xml directly
-        cfg_xml = base / "Configuration.xml"
-        if cfg_xml.is_file():
-            result = _parse_config_xml(str(cfg_xml), directory)
+        if scan.has_file(root, "Configuration.xml"):
+            result = _parse_config_xml(os.path.join(root, "Configuration.xml"), directory)
             if result is not None:
                 return result
 
         # 2. Check */Configuration.mdo (EDT: Configuration/Configuration.mdo)
-        result = _scan_for_mdo(base, directory)
+        result = _scan_for_mdo(root, scan)
         if result is not None:
+            result.path = directory
             return result
 
         # 3. One level deeper: check each subdirectory
-        entries = list(base.iterdir())
-
-        for entry in entries:
-            if not entry.is_dir():
+        for path, linked in scan.subdirs(root):
+            if not _is_subdir(path, linked):
                 continue
-            if entry.name in _SKIP_DIRS or entry.name.startswith("."):
-                continue
+            path = str(Path(path))  # `.` даёт `./имя`
 
             # CF: subdir/Configuration.xml
-            sub_xml = entry / "Configuration.xml"
-            if sub_xml.is_file():
-                result = _parse_config_xml(str(sub_xml), str(entry))
+            if scan.has_file(path, "Configuration.xml"):
+                result = _parse_config_xml(os.path.join(path, "Configuration.xml"), path)
                 if result is not None:
                     return result
 
             # EDT: subdir/*/Configuration.mdo
-            result = _scan_for_mdo(entry, str(entry))
+            result = _scan_for_mdo(path, scan)
             if result is not None:
                 return result
 
@@ -329,7 +429,7 @@ def _detect_single(directory: str) -> ExtensionInfo | None:
         return None
 
 
-def _detect_all(directory: str) -> list[ExtensionInfo]:
+def _detect_all(directory: str, scan: _DirScan) -> list[ExtensionInfo]:
     """Detect ALL 1C configurations inside *directory* (main or extensions).
 
     Unlike ``_detect_single`` which returns the first match, this function
@@ -338,43 +438,33 @@ def _detect_all(directory: str) -> list[ExtensionInfo]:
     """
     results: list[ExtensionInfo] = []
     try:
-        base = Path(directory)
-        if not base.is_dir():
-            return results
-
         # 1. Check Configuration.xml directly
-        cfg_xml = base / "Configuration.xml"
-        if cfg_xml.is_file():
-            result = _parse_config_xml(str(cfg_xml), directory)
+        if scan.has_file(directory, "Configuration.xml"):
+            result = _parse_config_xml(os.path.join(directory, "Configuration.xml"), directory)
             if result is not None:
                 results.append(result)
                 return results  # directory itself is a config — no deeper scan
 
         # 2. Check */Configuration.mdo (EDT: Configuration/Configuration.mdo)
-        result = _scan_for_mdo(base, directory)
+        result = _scan_for_mdo(directory, scan)
         if result is not None:
             results.append(result)
             return results  # directory itself is EDT config
 
         # 3. One level deeper: check each subdirectory
-        entries = list(base.iterdir())
-
-        for entry in entries:
-            if not entry.is_dir():
-                continue
-            if entry.name in _SKIP_DIRS or entry.name.startswith("."):
+        for path, linked in scan.subdirs(directory):
+            if not _is_subdir(path, linked):
                 continue
 
             # CF: subdir/Configuration.xml
-            sub_xml = entry / "Configuration.xml"
-            if sub_xml.is_file():
-                info = _parse_config_xml(str(sub_xml), str(entry))
+            if scan.has_file(path, "Configuration.xml"):
+                info = _parse_config_xml(os.path.join(path, "Configuration.xml"), path)
                 if info is not None:
                     results.append(info)
                     continue  # found config in this subdir, skip mdo check
 
             # EDT: subdir/*/Configuration.mdo
-            info = _scan_for_mdo(entry, str(entry))
+            info = _scan_for_mdo(path, scan)
             if info is not None:
                 results.append(info)
 
@@ -383,22 +473,10 @@ def _detect_all(directory: str) -> list[ExtensionInfo]:
         return results
 
 
-def _scan_for_mdo(base: Path, directory: str) -> ExtensionInfo | None:
-    """Look for Configuration.mdo in immediate subdirectories of *base*."""
-    try:
-        entries = list(base.iterdir())
-    except OSError:
-        return None
-
-    for entry in entries:
-        if not entry.is_dir():
-            continue
-        if entry.name in _SKIP_DIRS or entry.name.startswith("."):
-            continue
-        mdo = entry / "Configuration.mdo"
-        if mdo.is_file():
-            return _parse_config_mdo(str(mdo), directory)
-    return None
+def _scan_for_mdo(directory: str, scan: _DirScan) -> ExtensionInfo | None:
+    """Look for Configuration.mdo in immediate subdirectories of *directory*."""
+    mdo = scan.find_mdo(directory)
+    return _parse_config_mdo(mdo, directory) if mdo is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +504,7 @@ def detect_extension_context(base_path: str) -> ExtensionContext:
     # 800 17.13s -- paid on every rlm_start.
     seen_sibling_paths: set[Path] = set()
     base = Path(base_path).resolve()
+    scan = _DirScan()
 
     # Scan siblings at parent level (-1), then grandparent (-2) if needed
     for level in range(1, 3):
@@ -437,22 +516,22 @@ def detect_extension_context(base_path: str) -> ExtensionContext:
 
         found_any = False
         try:
-            entries = sorted(ancestor.iterdir(), key=lambda p: p.name)
+            entries = sorted(scan.subdirs(str(ancestor)), key=lambda e: os.path.basename(e[0]))
         except OSError:
             continue
 
-        for entry in entries:
+        for path, linked in entries:
             try:
-                if not entry.is_dir():
+                if not _is_subdir(path, linked):
                     continue
             except OSError:
                 continue
-            if entry.name in _SKIP_DIRS or entry.name.startswith("."):
-                continue
-            resolved_entry = entry.resolve()
+            # `ancestor` уже разрешён, поэтому обычный подкаталог разрешать незачем: на Windows это
+            # открытие каталога на каждого соседа.
+            resolved_entry = Path(path).resolve() if linked else Path(path)
             if resolved_entry == base:
                 continue
-            infos = _detect_all(str(resolved_entry))
+            infos = _detect_all(str(resolved_entry), scan)
             for info in infos:
                 # Avoid duplicates (same resolved path)
                 resolved_info = Path(info.path).resolve()

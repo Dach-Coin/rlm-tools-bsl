@@ -541,6 +541,160 @@ def test_sibling_scan_stays_linear_in_the_number_of_neighbours(tmp_path, monkeyp
     )
 
 
+def _link_dir(link, target):
+    """Ссылка на каталог: junction на Windows (прав не требует), symlink на остальных."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def test_sibling_scan_reads_each_directory_once(tmp_path, monkeypatch):
+    """Папка рядом с проектом читается один раз за вызов, и разрешать её путь незачем.
+
+    Соседями бывают сотни посторонних папок (общий каталог репозиториев, временный каталог). Когда на уровне −1
+    конфигураций нет, скан поднимается на уровень −2 и встречает те же папки снова. Считаются обращения, а не
+    секунды: счётчик не зависит от железа.
+    """
+    workspace = tmp_path / "root" / "workspace"
+    neighbours = [workspace / f"Папка{i:02d}" for i in range(20)]
+    for nb in neighbours:
+        (nb / "CommonModules" / "М").mkdir(parents=True)
+    own = workspace / "Основная"
+    own.mkdir()
+    (own / "Configuration.xml").write_text(_CF_MAIN_XML, encoding="utf-8")
+
+    reads: dict[str, int] = {}
+    original_scandir = os.scandir
+
+    def counting_scandir(path="."):
+        reads[os.fspath(path)] = reads.get(os.fspath(path), 0) + 1
+        return original_scandir(path)
+
+    resolves = 0
+    original_resolve = pathlib.Path.resolve
+
+    def counting_resolve(self, *args, **kwargs):
+        nonlocal resolves
+        resolves += 1
+        return original_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", counting_scandir)
+    monkeypatch.setattr(pathlib.Path, "resolve", counting_resolve)
+    ctx = detect_extension_context(str(own))
+    monkeypatch.undo()
+
+    assert ctx.current.role == ConfigRole.MAIN
+    root = workspace.resolve()
+    assert [reads.get(str(root / nb.name)) for nb in neighbours] == [1] * len(neighbours)
+    assert reads[str(root)] == 1
+    assert resolves < len(neighbours), f"{resolves} вызовов resolve() на {len(neighbours)} соседей без конфигураций"
+
+
+def test_linked_neighbour_reports_the_real_path(tmp_path):
+    """Сосед-ссылка раскрывается: в ответе путь настоящего каталога, а не ссылки."""
+    real = tmp_path / "elsewhere" / "deep" / "Расш"
+    real.mkdir(parents=True)
+    (real / "Configuration.xml").write_text(_cf_extension_xml("Расш"), encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    own = workspace / "Основная"
+    own.mkdir(parents=True)
+    (own / "Configuration.xml").write_text(_CF_MAIN_XML, encoding="utf-8")
+    _link_dir(workspace / "Ссылка", real)
+
+    ctx = detect_extension_context(str(own))
+
+    assert [e.path for e in ctx.nearby_extensions] == [str(real.resolve())]
+
+
+def test_dead_link_does_not_hide_other_neighbours(tmp_path):
+    """Ссылка в никуда рядом с проектом не мешает найти живое расширение."""
+    workspace = tmp_path / "workspace"
+    own = workspace / "Основная"
+    own.mkdir(parents=True)
+    (own / "Configuration.xml").write_text(_CF_MAIN_XML, encoding="utf-8")
+    ext = workspace / "Расш"
+    ext.mkdir()
+    (ext / "Configuration.xml").write_text(_cf_extension_xml("Расш"), encoding="utf-8")
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    _link_dir(workspace / "Мёртвая", gone)
+    gone.rmdir()
+
+    ctx = detect_extension_context(str(own))
+
+    assert [e.name for e in ctx.nearby_extensions] == ["Расш"]
+
+
+def test_neighbour_descriptor_name_follows_the_file_system(tmp_path):
+    """`configuration.xml` — дескриптор там, где файловая система не различает регистр, и только там."""
+    workspace = tmp_path / "workspace"
+    own = workspace / "Основная"
+    own.mkdir(parents=True)
+    (own / "Configuration.xml").write_text(_CF_MAIN_XML, encoding="utf-8")
+    ext = workspace / "Расш"
+    ext.mkdir()
+    (ext / "configuration.xml").write_text(_cf_extension_xml("Расш"), encoding="utf-8")
+    case_insensitive = (ext / "Configuration.xml").is_file()
+
+    ctx = detect_extension_context(str(own))
+
+    assert bool(ctx.nearby_extensions) is case_insensitive
+
+
+def test_neighbour_descriptor_is_not_read_past_properties(tmp_path, monkeypatch):
+    """От дескриптора соседа читается начало, а не весь перечень объектов конфигурации.
+
+    Считаются прочитанные байты, а не секунды: счётчик не зависит от железа.
+    """
+    workspace = tmp_path / "workspace"
+    own = workspace / "Основная"
+    own.mkdir(parents=True)
+    (own / "Configuration.xml").write_text(_CF_MAIN_XML, encoding="utf-8")
+    ext = workspace / "Расш"
+    ext.mkdir()
+    objects = "<ChildObjects>" + "<Catalog>Справочник</Catalog>" * 100_000 + "</ChildObjects></Configuration>"
+    body = _cf_extension_xml("Расш").replace("</Configuration>", objects)
+    descriptor = ext / "Configuration.xml"
+    descriptor.write_text(body, encoding="utf-8")
+
+    consumed = 0
+    original_open = builtins.open
+
+    def counting_open(file, *args, **kwargs):
+        fh = original_open(file, *args, **kwargs)
+        if os.fspath(file) != str(descriptor.resolve()):
+            return fh
+        read = fh.read
+
+        class _Counting:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                fh.close()
+
+            def read(self, size=-1):
+                nonlocal consumed
+                data = read(size)
+                consumed += len(data)
+                return data
+
+            def close(self):
+                fh.close()
+
+        return _Counting()
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    ctx = detect_extension_context(str(own))
+    monkeypatch.undo()
+
+    assert [(e.name, e.purpose, e.name_prefix) for e in ctx.nearby_extensions] == [("Расш", "Customization", "мр_")]
+    assert 0 < consumed < descriptor.stat().st_size // 10
+
+
 # ── v1.33.0: детектор расширений знает префикс Асинх ────────────────────────
 
 from rlm_tools_bsl.extension_detector import _PROC_DEF_RE  # noqa: E402
