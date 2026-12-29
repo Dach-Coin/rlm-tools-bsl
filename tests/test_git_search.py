@@ -1171,6 +1171,7 @@ def test_file_and_directory_under_a_junction(scoped_repo):
         ["cmd", "/c", "mklink", "/J", str(scoped_repo / "linked"), str(scoped_repo / "dir")],
         capture_output=True,
         text=True,
+        errors="replace",  # кодировка вывода cmd зависит от консоли
     )
     if rc.returncode != 0:
         pytest.skip(f"junction создать не удалось: {rc.stderr or rc.stdout}")

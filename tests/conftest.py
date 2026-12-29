@@ -17,6 +17,9 @@ def pytest_configure(config):
         "markers",
         "strategy_mode_slim: run test under RLM_STRATEGY_MODE=slim (default in tests is 'full' for back-compat)",
     )
+    # Исключение в фоновом потоке или в `__del__` pytest считает предупреждением, и тест остаётся зелёным.
+    for category in ("PytestUnhandledThreadExceptionWarning", "PytestUnraisableExceptionWarning"):
+        config.addinivalue_line("filterwarnings", f"error::pytest.{category}")
 
 
 @pytest.fixture(autouse=True)
