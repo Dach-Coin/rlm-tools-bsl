@@ -11,6 +11,12 @@ on:
     branches: ['**']
   pull_request:
 
+# Новый push в ту же ветку или PR делает прежний прогон ненужным: он снимается. В master у каждого прогона
+# своя группа: в общей GitHub оставил бы из ожидающих только последний, а проверять нужно каждый коммит.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
