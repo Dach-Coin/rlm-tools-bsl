@@ -1,0 +1,92 @@
+name: Release scan
+
+# Выпуск вызывает этот прогон до публикации (release.yml). Кнопка проверяет ветку,
+# из которой запущена, либо готовый выпуск. Карта остаётся в прогоне и после поломки.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Проверить готовый выпуск (X.Y.Z), пусто - выбранную ветку"
+        required: false
+        type: string
+      baseline:
+        description: "С чем сравнить (X.Y.Z), пусто - с прошлым выпуском"
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      source:
+        description: "Сборка к выпуску: сравнить с меньшим номером версии"
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scan
+        shell: bash
+        env:
+          SOURCE: ${{ inputs.source }}
+          RELEASE: ${{ inputs.release }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          args=(--out scan)
+          if [ "$SOURCE" = true ]; then
+            args+=(--source . --publish)
+          elif [ -n "$RELEASE" ]; then
+            args+=(--release "$RELEASE")
+          else
+            args+=(--source .)
+          fi
+          if [ -n "$BASELINE" ]; then
+            args+=(--baseline "$BASELINE")
+          fi
+          code=0
+          python3 tests/release_scan/scan.py "${args[@]}" 2>&1 | tee scan.log || code=$?
+          map=$(sed -n 's/^Карта: //p' scan.log | tail -1)
+          [ ! -f "$map" ] || cp "$map" map.html
+          # 3 - ничего не отвалилось, но проверено не всё: чаще всего не с чем
+          # сравнить, например, прошлый выпуск не поставился с PyPI.
+          if [ "$code" = 3 ]; then
+            echo "::warning::Проверено не всё: причина в журнале шага"
+            code=0
+          fi
+          exit "$code"
+
+      # Без архива GitHub показывает страницу прямо в браузере.
+      - name: Upload the map
+        id: map
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: map.html
+          archive: false
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-map
+          path: scan
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Show the summary
+        if: always()
+        shell: bash
+        env:
+          MAP: ${{ steps.map.outputs.artifact-url }}
+        run: |
+          {
+            [ -z "$MAP" ] || printf '### [Открыть карту](%s)\n\n' "$MAP"
+            [ ! -f scan.log ] || { echo '```text'; awk '!/^(Карта:|Проверяю|  ставлю|  скачиваю) / && (n || NF) { n = 1; print }' scan.log; echo '```'; }
+          } >> "$GITHUB_STEP_SUMMARY"
