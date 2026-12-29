@@ -36,7 +36,7 @@ jobs:
           uv run ruff format --check src/ tests/
 
       - name: Run tests with coverage
-        run: uv run pytest tests/ -v --cov --cov-report=term-missing --cov-report=xml:coverage.xml
+        run: uv run pytest tests/ -n auto -v --cov --cov-report=term-missing --cov-report=xml:coverage.xml
 
       - name: Upload coverage artifact
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'

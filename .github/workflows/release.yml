@@ -42,7 +42,7 @@ jobs:
           uv run ruff format --check src/ tests/
 
       - name: Run tests
-        run: uv run pytest tests/ -q
+        run: uv run pytest tests/ -n auto -q
 
       # Версия пакета не выводится из тега и исторически бампалась вручную внутри
       # релизного коммита — то есть её легко потерять. Тогда по тегу vX.Y.Z уехал бы
