@@ -34,7 +34,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --dev --locked
 
       # Как в release.yml: под pwsh шаг смотрит только на последнюю команду, и отказ
       # `ruff check` на Windows терялся.
