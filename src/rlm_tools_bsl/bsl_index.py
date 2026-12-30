@@ -267,8 +267,10 @@ _PROC_DEF_RE = re.compile(BSL_PATTERNS["procedure_def"], re.IGNORECASE)
 _PROC_END_RE = re.compile(BSL_PATTERNS["procedure_end"], re.IGNORECASE)
 
 # Call-extraction patterns
-_QUALIFIED_CALL_RE = re.compile(r"(\w+)\.(\w+)\s*\(")
-_SIMPLE_CALL_RE = re.compile(r"(\w+)\s*\(")
+# `\b` состав совпадений не меняет: имя и так берётся целиком, от начала слова. Без него после слова, за которым нет
+# скобки, поиск начинался заново с каждой его буквы — на длинных русских именах это втрое дольше.
+_QUALIFIED_CALL_RE = re.compile(r"\b(\w+)\.(\w+)\s*\(")
+_SIMPLE_CALL_RE = re.compile(r"\b(\w+)\s*\(")
 
 # v17: коллекция менеджеров → категория-папка модуля менеджера (RU и EN множественное
 # число, casefold). Вторую карту имён не заводить: источник — _RU_META_FORMS.
