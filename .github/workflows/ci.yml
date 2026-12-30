@@ -19,6 +19,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.12"]
+    env:
+      # На 3.12 строки для покрытия отмечает сам Python (sys.monitoring), это быстрее
+      # трассировки. На 3.10 такого механизма нет.
+      COVERAGE_CORE: ${{ matrix.python-version == '3.12' && 'sysmon' || 'ctrace' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -35,8 +39,22 @@ jobs:
           uv run ruff check src/ tests/
           uv run ruff format --check src/ tests/
 
+      # Папка TEMP у раннера Windows на диске C:, а он пишет мелкие файлы втрое медленнее D:.
+      # Имя берём короткое (8.3), как у обычного C:\Users\RUNNER~1: на таком пути уже
+      # ловили ошибку (v1.28.1), и тесты должны проходить через него дальше.
+      - name: Windows temp folder on the fast drive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path D:\)) { "диска D: нет, TEMP остаётся прежним"; exit 0 }
+          fsutil 8dot3name set D: 0
+          $dir = (New-Item -ItemType Directory D:\temp-for-tests).FullName
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($dir).ShortPath
+          if ($short -notlike '*~*') { throw "нет короткого имени: $short" }
+          "TEMP=$short", "TMP=$short" >> $env:GITHUB_ENV
+
       - name: Run tests with coverage
-        run: uv run pytest tests/ -v --cov --cov-report=term-missing --cov-report=xml:coverage.xml
+        run: uv run pytest tests/ -n auto -v --cov --cov-report=term-missing --cov-report=xml:coverage.xml
 
       - name: Upload coverage artifact
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'

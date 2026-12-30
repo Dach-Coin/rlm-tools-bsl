@@ -14,6 +14,7 @@ Env-переменные:
 import os
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -26,9 +27,12 @@ def echo_provider():
 
 def counting_provider():
     calls_file = os.environ["RLM_TEST_LLM_CALLS_FILE"]
+    # batch зовёт провайдер из нескольких потоков. На Windows дозапись в файл - это
+    # «встать в конец, затем записать», и без замка один вызов затирал строку другого.
+    lock = threading.Lock()
 
     def provider(prompt, context=""):
-        with open(calls_file, "a", encoding="utf-8") as f:
+        with lock, open(calls_file, "a", encoding="utf-8") as f:
             f.write(prompt + "\n")
         return f"counted:{prompt}"
 
