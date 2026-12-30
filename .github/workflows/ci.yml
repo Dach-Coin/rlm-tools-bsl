@@ -11,6 +11,12 @@ on:
     branches: ['**']
   pull_request:
 
+# Новый push в ту же ветку или PR делает прежний прогон ненужным: он снимается. В master у каждого прогона
+# своя группа: в общей GitHub оставил бы из ожидающих только последний, а проверять нужно каждый коммит.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -28,9 +34,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --dev --locked
 
+      # Как в release.yml: под pwsh шаг смотрит только на последнюю команду, и отказ
+      # `ruff check` на Windows терялся.
       - name: Lint & format check
+        shell: bash
         run: |
           uv run ruff check src/ tests/
           uv run ruff format --check src/ tests/
