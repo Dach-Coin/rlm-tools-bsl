@@ -17,6 +17,9 @@ def pytest_configure(config):
         "markers",
         "strategy_mode_slim: run test under RLM_STRATEGY_MODE=slim (default in tests is 'full' for back-compat)",
     )
+    # Исключение в фоновом потоке или в `__del__` pytest считает предупреждением, и тест остаётся зелёным.
+    for category in ("PytestUnhandledThreadExceptionWarning", "PytestUnraisableExceptionWarning"):
+        config.addinivalue_line("filterwarnings", f"error::pytest.{category}")
 
 
 @pytest.fixture(autouse=True)
@@ -91,6 +94,24 @@ def _isolate_ext_display_env(monkeypatch):
     """
     monkeypatch.delenv("RLM_EXT_LIST_CAP", raising=False)
     monkeypatch.delenv("RLM_EXT_OVERRIDE_DETAIL", raising=False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_home_for_shared_fixtures(tmp_path_factory):
+    """То же, что ``_isolate_real_home``, для фикстур шире одного теста.
+
+    Фикстуры уровня модуля и класса создаются раньше ``_isolate_real_home``. Живой worker из
+    ``test_sandbox_process.py`` запускался с настоящим окружением и писал ``file_index.json``
+    в домашнюю папку разработчика.
+    """
+    import pathlib
+
+    base = tmp_path_factory.mktemp("rlm_shared_home")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("RLM_INDEX_DIR", str(base / "index"))
+        patch.setenv("RLM_CONFIG_FILE", str(base / "service.json"))
+        patch.setattr(pathlib.Path, "home", lambda: base)
+        yield
 
 
 @pytest.fixture(autouse=True)

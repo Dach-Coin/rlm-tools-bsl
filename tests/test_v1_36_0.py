@@ -968,8 +968,7 @@ def _make_dir_redirect(link: "os.PathLike[str] | str", target: "os.PathLike[str]
     if os.name == "nt":
         proc = subprocess.run(
             ["cmd", "/c", "mklink", "/J", link, target],
-            capture_output=True,
-            text=True,
+            capture_output=True,  # байты: кодировка вывода cmd зависит от консоли
         )
         return proc.returncode == 0
     try:

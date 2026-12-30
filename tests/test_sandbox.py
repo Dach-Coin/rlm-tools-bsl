@@ -1,3 +1,4 @@
+import os
 import tempfile
 from rlm_tools_bsl.sandbox import Sandbox
 
@@ -35,8 +36,10 @@ def test_blocked_imports():
 def test_no_write_access():
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Sandbox(base_path=tmpdir, max_output_chars=10_000)
-        result = sandbox.execute(f"open('{tmpdir}/evil.txt', 'w').write('hack')")
-        assert result.error is not None
+        target = os.path.join(tmpdir, "evil.txt")
+        result = sandbox.execute(f"open({target!r}, 'w').write('hack')")
+        assert result.error is not None and "Write access denied" in result.error
+        assert not os.path.exists(target)
 
 
 def test_list_variables():

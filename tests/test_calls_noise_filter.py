@@ -264,8 +264,9 @@ def test_inplace_cleanup_idempotent(built):
 def _oracle_measure(db_path):
     """Read-only emulation of the filter against an EXISTING index.
 
-    Returns (total, removed, removed_resolved). ``removed_resolved`` MUST be 0
-    (the filter must never touch a row that resolved to a real method).
+    Returns (total, removed, removed_resolved, cleaned). ``removed_resolved`` MUST be 0
+    (the filter must never touch a row that resolved to a real method). ``cleaned`` —
+    the index was built or purged by a version that already has the filter.
     """
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
@@ -283,9 +284,10 @@ def _oracle_measure(db_path):
             f"AND cf(callee_name) IN ({ph})",
             names,
         ).fetchone()[0]
+        cleaned = conn.execute("SELECT value FROM index_meta WHERE key = 'calls_noise_cleaned'").fetchone()
     finally:
         conn.close()
-    return total, removed, removed_resolved
+    return total, removed, removed_resolved, cleaned is not None and cleaned[0] == "1"
 
 
 @pytest.mark.skipif(
@@ -297,6 +299,9 @@ def _oracle_measure(db_path):
 )
 def test_oracle_zero_loss_on_real_indexes(monkeypatch):
     """Per-base gate: ZERO resolved edges removed, ~27–28% of the table shrunk.
+
+    The share is measurable only on an index built BEFORE the filter: a current
+    build keeps no noise edges, so there the gate is that none are left.
 
     Point your validation configs (ideally spanning ERP / документооборот / БГУ
     domains) at this via RLM_VALIDATION_INDEXES so the merge gate is real, not
@@ -318,13 +323,17 @@ def test_oracle_zero_loss_on_real_indexes(monkeypatch):
         db = get_index_db_path(base_path)
         if not db.exists():
             pytest.fail(f"index DB not found for {base_path}: {db} (set RLM_VALIDATION_INDEX_DIR?)")
-        total, removed, removed_resolved = _oracle_measure(db)
+        total, removed, removed_resolved, cleaned = _oracle_measure(db)
         assert total > 0, f"empty calls table for {base_path}"
         # SAFETY: not a single resolved (real) edge may be removed. The oracle
         # ignores callee_key for `removed` (it models the EXTRACTION filter, which
         # runs before resolution) — so removed_resolved>0 means a name in the set
         # is a real user method in this config and must be excluded.
         assert removed_resolved == 0, f"{base_path}: filter would remove {removed_resolved} RESOLVED edges — collision!"
+        if cleaned:
+            assert removed == 0, f"{base_path}: {removed} noise edges survived the filter"
+            checked += 1
+            continue
         pct = removed / total
         assert 0.24 <= pct <= 0.30, f"{base_path}: removal {pct:.1%} outside expected 24–30% band"
         checked += 1

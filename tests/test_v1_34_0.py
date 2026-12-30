@@ -2235,8 +2235,7 @@ def _make_junction(link, target) -> bool:
         return False
     done = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-        capture_output=True,
-        text=True,
+        capture_output=True,  # байты: путь с кириллицей cmd печатает в кодовой странице консоли, а не в cp1252
     )
     return done.returncode == 0
 
